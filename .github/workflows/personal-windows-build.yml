@@ -38,6 +38,22 @@ jobs:
         working-directory: app
         run: npm ci
 
+      # This personal build has no upstream updater signing key. Removing only
+      # the updater block from the runner's copy of the config lets the bundler
+      # finish; it does not touch supporter, entitlement, ad, or sponsor code.
+      - name: Disable updater signing for this personal build
+        shell: node {0}
+        working-directory: app
+        run: |
+          const fs = require('node:fs');
+          const path = 'src-tauri/tauri.conf.json';
+          const config = JSON.parse(fs.readFileSync(path, 'utf8'));
+          if (config.plugins && config.plugins.updater) {
+            delete config.plugins.updater;
+            fs.writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
+            console.log('Removed updater config from runner copy of tauri.conf.json');
+          }
+
       # app/scripts/tauri-cli.cjs prepares the WebView2/VC runtime prerequisite
       # automatically for Windows builds, so no separate setup step is needed.
       - name: Build NSIS installer
