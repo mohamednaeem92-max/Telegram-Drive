@@ -1,0 +1,102 @@
+name: Personal Linux build
+
+# Personal, dispatch-only build for this fork. Produces an AMD64 .deb suitable
+# for Linux Mint/Ubuntu. It does not publish a release, does not sign artifacts,
+# and does not alter supporter/license/ad behavior. Build-time supporter
+# configuration is intentionally left unset: this fork has no
+# SUPPORTER_SERVICE_URL / SUPPORTER_PUBLIC_KEY values, so the app keeps its
+# normal "supporter activation is not configured in this build" state and
+# sponsor placements remain in place.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    name: Linux x86_64 DEB
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: 1.92.0
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libssl-dev \
+            libdbus-1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libfuse2 \
+            libarchive-tools \
+            xvfb \
+            xauth \
+            dbus-x11
+
+      - name: Install frontend dependencies
+        working-directory: app
+        run: npm ci
+
+      # This personal build has no upstream updater signing key. Removing only
+      # the updater block from the runner's copy of the config lets the bundler
+      # finish; it does not touch supporter, entitlement, ad, or sponsor code.
+      - name: Disable updater signing for this personal build
+        shell: node {0}
+        working-directory: app
+        run: |
+          const fs = require('node:fs');
+          const path = 'src-tauri/tauri.conf.json';
+          const config = JSON.parse(fs.readFileSync(path, 'utf8'));
+          if (config.plugins && config.plugins.updater) {
+            delete config.plugins.updater;
+            fs.writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
+            console.log('Removed updater config from runner copy of tauri.conf.json');
+          }
+
+      - name: Build DEB package
+        working-directory: app
+        run: npm run tauri build -- --bundles deb
+
+      - name: Collect package and checksums
+        run: |
+          set -euo pipefail
+          bundle="$PWD/app/src-tauri/target/release/bundle/deb"
+          mapfile -t packages < <(find "$bundle" -maxdepth 1 -type f -name '*.deb' -print)
+          if [ "${#packages[@]}" -ne 1 ]; then
+            echo "Expected exactly one .deb in $bundle; found ${#packages[@]}" >&2
+            exit 1
+          fi
+          out="$PWD/personal-build-artifacts"
+          mkdir -p "$out"
+          cp "${packages[0]}" "$out/"
+          name="$(basename "${packages[0]}")"
+          (cd "$out" && sha256sum "$name" > SHA256SUMS.txt)
+          cat "$out/SHA256SUMS.txt"
+
+      - name: Upload Linux build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: telegram-drive-linux-x64-deb
+          path: personal-build-artifacts/*
+          if-no-files-found: error
